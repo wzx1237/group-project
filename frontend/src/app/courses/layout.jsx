@@ -1,23 +1,59 @@
 'use client'
 
+import { usePathname } from 'next/navigation'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { TopNavbar } from '@/components/layout/TopNavbar'
 import { useCourse } from '@/context/CourseContext'
 import { useAuth } from '@/hooks/useAuth'
 
-function CourseGate({ children }) {
-  const { course, error } = useCourse()
-  if (error) return <p className="status error">Could not load course: {error}</p>
-  if (!course) return <p className="status">Loading…</p>
-  return children
+// what each page under a course or an exam is called in the breadcrumbs
+const PAGES = {
+  roster: 'Students',
+  staff: 'Course staff',
+  new: 'New exam',
+  upload: 'Upload',
+  grade: 'Grading',
+  analytics: 'Analytics',
+  progress: 'Grading progress',
+  reports: 'Reports',
+  questions: 'Questions and regions',
+  rubric: 'Rubric',
+  regrade: 'Regrade',
+  audit_log: 'Activity log',
+}
+
+// Courses › CMSC250 › Quiz 1 › Grading, where every crumb but the current page links back
+function breadcrumbsFor(pathname, course, assignments) {
+  const [, courseId, area, examId, page] = pathname.split('/').filter(Boolean)
+  const crumbs = [{ label: 'Courses', href: '/courses' }]
+  if (PAGES[courseId]) {
+    crumbs.push({ label: PAGES[courseId] })
+  } else if (courseId && course) {
+    const base = `/courses/${courseId}`
+    crumbs.push({ label: course.code, href: base })
+    if (area === 'exams' && examId && examId !== 'new') {
+      const exam = assignments?.find((a) => a.id === examId)
+      crumbs.push({ label: exam?.title ?? examId, href: `${base}/exams/${examId}/upload` })
+      if (page) crumbs.push({ label: PAGES[page] ?? page })
+    } else if (area) {
+      crumbs.push({ label: PAGES[area === 'exams' ? examId : area] ?? area })
+    }
+  }
+  return crumbs.map((crumb, i) => (i === crumbs.length - 1 ? { label: crumb.label } : crumb))
 }
 
 export default function CoursesLayout({ children }) {
   const { user } = useAuth()
+  const { course, assignments } = useCourse() || {}
+  const pathname = usePathname()
+  const breadcrumbs = breadcrumbsFor(pathname ?? '', course, assignments)
+
+  const currentUser = user && { name: user.name || user.directory_id }
+
   return (
     <ProtectedRoute>
-      <TopNavbar breadcrumbs={[{ label: 'Courses', href: '/courses' }]} currentUser={user && { name: user.directory_id }} />
-      <CourseGate>{children}</CourseGate>
+      <TopNavbar breadcrumbs={breadcrumbs} currentUser={currentUser} />
+      {children}
     </ProtectedRoute>
   )
 }

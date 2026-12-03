@@ -1,31 +1,38 @@
 {
+  "version": 2,
+  "mode": "uid_box",
   "reference_pdf": "quiz-1.pdf",
   "reference_page_index": 0,
+  "uid_box": {
+    "rect": [
+      0.21564645385742187,
+      0.10943581974506378,
+      0.43458645725250244,
+      0.13902582907676697
+    ],
+    "layout": "joined",
+    "aspect": 7.668
+  },
+  "uid_template_image": "quiz-1_uid.png",
   "anchors": [
     {
-      "name": "quiz_heading",
+      "name": "line_anchor_1",
       "rect": [
-        0.39,
-        0.05,
-        0.61,
-        0.073
+        0.3125,
+        0.2936,
+        0.5625,
+        0.3934
       ]
     },
     {
-      "name": "identification_labels",
+      "name": "line_anchor_2",
       "rect": [
-        0.084,
-        0.106,
-        0.208,
-        0.193
+        0.5625,
+        0.2936,
+        0.8125,
+        0.3934
       ]
     }
-  ],
-  "uid_region": [
-    0.215,
-    0.103,
-    0.445,
-    0.137
   ],
   "id_panel": [
     0.075,

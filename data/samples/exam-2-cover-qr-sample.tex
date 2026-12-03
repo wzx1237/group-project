@@ -1,0 +1,293 @@
+% CMSC 132 Exam #2 cover page (page 1 only): the replica in exam-2-cover-sample.tex plus a barcode area
+% above the score table holding a sample QR code, with a do-not-tamper note. Nothing else changed.
+% Everything is placed at absolute positions measured from the original PDF
+% (US Letter, 612 x 792 pt, origin at the page's top-left corner, y grows downward),
+% so it needs nothing beyond a standard LaTeX install (Latin Modern, 11 pt).
+%
+% Build:  pdflatex exam-2-cover-qr-sample.tex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[paperwidth=612bp,paperheight=792bp,margin=0pt,
+            headheight=0pt,headsep=0pt,footskip=0pt,nohead,nofoot]{geometry}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\topskip}{0pt}
+\setlength{\unitlength}{1bp}
+
+% \at{x}{baseline y}{content}: put content with its baseline-left corner at (x, y) from the page's top-left.
+\newcommand{\itemlabel}[1]{\hbox to 13.9bp{#1\hfil}}
+\newcommand{\at}[3]{\put(#1,-#2){\hbox to 0pt{#3\hss}}}
+\newcommand{\atc}[3]{\put(#1,-#2){\hbox to 0pt{\hss#3\hss}}}   % centred on x
+\newcommand{\atr}[3]{\put(#1,-#2){\hbox to 0pt{\hss#3}}}       % right edge at x
+% \hrule at (x, y) of width w; \vrule at (x, y top) of height h. Thickness 0.4 pt, centred on the coordinate.
+\newcommand{\hl}[3]{\put(#1,-#2){\rule[-0.2bp]{#3bp}{0.4bp}}}
+\newcommand{\vl}[3]{\put(#1,-#2){\rule[-#3bp]{0.4bp}{#3bp}}}
+
+\begin{document}
+\noindent
+\begin{picture}(0,0)
+
+% ---- page number, top right
+\at{567.0}{34.0}{1}
+
+% ---- identification box (x 254--573, y 39--154)
+\hl{254.0}{39.6}{318.8}
+\hl{254.0}{153.6}{318.8}
+\vl{254.0}{39.4}{114.4}
+\vl{572.6}{39.4}{114.4}
+
+\at{260.3}{68.9}{\textbf{Name (}\textsc{legibly}\textbf{):}}
+\hl{355.5}{69.6}{211.0}
+\at{260.3}{88.9}{\textbf{University ID\#:}}
+
+% nine UID boxes
+\hl{368.2}{73.6}{195.0}
+\hl{368.2}{97.6}{195.0}
+\multiput(368.2,-73.4)(21.62,0){10}{\rule[-24.4bp]{0.4bp}{24.4bp}}
+
+\at{260.3}{121.8}{\textbf{TA \underline{FIRST} name:}}
+\at{368.3}{115.1}{Ananya}  \at{422.7}{115.1}{Benjamin}
+\at{486.3}{115.1}{Daniel}  \at{535.0}{115.1}{Daria}
+\at{368.3}{129.6}{Ryan}    \at{444.0}{129.6}{Sailesh}
+\at{527.8}{129.6}{Samuel}
+
+\at{260.3}{144.6}{\textbf{Discussion time:}}
+\at{371.8}{144.6}{2:00} \at{428.8}{144.6}{3:00}
+\at{485.8}{144.6}{4:00} \at{542.6}{144.6}{5:00}
+
+% ---- course / exam / term line
+\at{39.6}{179.4}{\LARGE CMSC 132}
+\atc{306.0}{179.4}{\LARGE Exam \#2}
+\atr{572.6}{179.4}{\LARGE Fall 2026}
+
+% ---- instructions
+\at{39.6}{200.0}{\large\textbf{\underline{Do not open this exam until you are told.} Read these instructions:}}
+
+\put(39.6,-212.5){\parbox[t]{533bp}{%
+\setlength{\parskip}{0pt}\setlength{\baselineskip}{13.6pt}%
+\begin{list}{\arabic{enumi}.}{%
+  \usecounter{enumi}%
+  \setlength{\leftmargin}{27.2bp}\setlength{\labelwidth}{13.9bp}\let\makelabel\itemlabel\setlength{\labelsep}{0pt}%
+  \setlength{\itemindent}{0pt}\setlength{\rightmargin}{0pt}%
+  \setlength{\itemsep}{3.26bp}\setlength{\parsep}{0pt}\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}%
+  \setlength{\listparindent}{0pt}}
+\item This is a closed book exam. \textbf{No calculators, notes, or other aids are allowed.} If you have a question during the exam, please raise your hand. Each question's point value is next to its number.
+\item \textbf{You must turn in your exam \underline{immediately} at the end.}
+\item 6 pages, 4 problems, 100 points, 50 minutes.
+\item To be eligible for the most partial credit show all your work, \textbf{clearly indicate} your answers, and \textbf{write legibly}. Credit \textbf{cannot} be given for illegible answers.
+\item You will \textbf{lose credit} if \textbf{\emph{any}} of your information above is missing or wrong, or if your name is not written on each \textbf{odd}--\textbf{numbered} page at the upper left. Spell your name \textbf{the same way it is in ELMS, but \underline{last name, comma, first name}}.
+\item Unless a problem allows otherwise, in any code you have to write \textbf{\underline{do not}}: (a) Catch exceptions, (b) Use unnecessary \texttt{return} statements, (c) Use any Java library classes or methods other than anything in the \texttt{Object} or wrapper classes, (d) Use \texttt{break} or \texttt{continue} in loops, or (e) Use the \texttt{this} reference except where required. Code that's inefficient or has unnecessary special cases may earn reduced credit.
+\item Parts of this page, two other pages, and most of the last page are for scratch work. If you \textbf{\underline{fill} \underline{this} \underline{space} \underline{up}} and need more scratch paper, raise your hand. Scratch paper must be turned in with your exam, with your name and ID number on it. To ensure it is graded, \textbf{clearly indicate} if you need to continue an answer on scratch paper.
+\item To avoid distracting others, \textbf{no one} may leave until the exam is over.
+\item University policy asks students to write the Honor Pledge on each exam in every course: \emph{I pledge on my honor that I have not given or received any unauthorized assistance on this examination.} Therefore you are requested to write it \textbf{\underline{in full} below,} \emph{and} \textbf{\underline{sign it}, just before turning in your exam}:
+\end{list}}}
+
+% pledge lines
+\hl{67.0}{544.9}{505.8}
+\hl{67.0}{571.4}{505.8}
+
+\at{39.6}{590.3}{Good luck!}
+
+% ---- barcode area (holds the QR code) above the score table, right-aligned with it
+% x 442--586, y 632--700 (144 x 68 bp). The note sits above it, right-aligned to the same edge.
+\atr{586.0}{612.0}{\footnotesize\textbf{Do not write on, cover, or tamper with}}
+\atr{586.0}{623.0}{\footnotesize\textbf{anything in the barcode area below.}}
+\hl{442.0}{632.2}{144.0}
+\hl{442.0}{699.8}{144.0}
+\vl{442.0}{632.0}{68.0}
+\vl{585.8}{632.0}{68.0}
+
+% ---- QR code (version 2, error-correction H) encoding: GF|exam2|p1/6
+% 25 x 25 modules, 2 bp per module, centred in the barcode area; each run of dark modules is one rule.
+\newcommand{\qr}[3]{\put(#1,-#2){\rule{#3bp}{2.03bp}}}
+\qr{489.00}{643.00}{14.03}
+\qr{505.00}{643.00}{2.03}
+\qr{513.00}{643.00}{2.03}
+\qr{517.00}{643.00}{4.03}
+\qr{525.00}{643.00}{14.03}
+\qr{489.00}{645.00}{2.03}
+\qr{501.00}{645.00}{2.03}
+\qr{505.00}{645.00}{6.03}
+\qr{515.00}{645.00}{2.03}
+\qr{519.00}{645.00}{2.03}
+\qr{525.00}{645.00}{2.03}
+\qr{537.00}{645.00}{2.03}
+\qr{489.00}{647.00}{2.03}
+\qr{493.00}{647.00}{6.03}
+\qr{501.00}{647.00}{2.03}
+\qr{505.00}{647.00}{6.03}
+\qr{513.00}{647.00}{4.03}
+\qr{519.00}{647.00}{4.03}
+\qr{525.00}{647.00}{2.03}
+\qr{529.00}{647.00}{6.03}
+\qr{537.00}{647.00}{2.03}
+\qr{489.00}{649.00}{2.03}
+\qr{493.00}{649.00}{6.03}
+\qr{501.00}{649.00}{2.03}
+\qr{511.00}{649.00}{2.03}
+\qr{515.00}{649.00}{4.03}
+\qr{521.00}{649.00}{2.03}
+\qr{525.00}{649.00}{2.03}
+\qr{529.00}{649.00}{6.03}
+\qr{537.00}{649.00}{2.03}
+\qr{489.00}{651.00}{2.03}
+\qr{493.00}{651.00}{6.03}
+\qr{501.00}{651.00}{2.03}
+\qr{507.00}{651.00}{4.03}
+\qr{515.00}{651.00}{2.03}
+\qr{519.00}{651.00}{4.03}
+\qr{525.00}{651.00}{2.03}
+\qr{529.00}{651.00}{6.03}
+\qr{537.00}{651.00}{2.03}
+\qr{489.00}{653.00}{2.03}
+\qr{501.00}{653.00}{2.03}
+\qr{505.00}{653.00}{2.03}
+\qr{511.00}{653.00}{2.03}
+\qr{515.00}{653.00}{2.03}
+\qr{519.00}{653.00}{2.03}
+\qr{525.00}{653.00}{2.03}
+\qr{537.00}{653.00}{2.03}
+\qr{489.00}{655.00}{14.03}
+\qr{505.00}{655.00}{2.03}
+\qr{509.00}{655.00}{2.03}
+\qr{513.00}{655.00}{2.03}
+\qr{517.00}{655.00}{2.03}
+\qr{521.00}{655.00}{2.03}
+\qr{525.00}{655.00}{14.03}
+\qr{505.00}{657.00}{2.03}
+\qr{511.00}{657.00}{2.03}
+\qr{515.00}{657.00}{2.03}
+\qr{519.00}{657.00}{2.03}
+\qr{493.00}{659.00}{6.03}
+\qr{501.00}{659.00}{2.03}
+\qr{505.00}{659.00}{6.03}
+\qr{515.00}{659.00}{4.03}
+\qr{521.00}{659.00}{8.03}
+\qr{533.00}{659.00}{6.03}
+\qr{489.00}{661.00}{2.03}
+\qr{493.00}{661.00}{2.03}
+\qr{499.00}{661.00}{2.03}
+\qr{503.00}{661.00}{4.03}
+\qr{509.00}{661.00}{4.03}
+\qr{515.00}{661.00}{2.03}
+\qr{523.00}{661.00}{2.03}
+\qr{527.00}{661.00}{2.03}
+\qr{533.00}{661.00}{4.03}
+\qr{489.00}{663.00}{4.03}
+\qr{497.00}{663.00}{6.03}
+\qr{505.00}{663.00}{2.03}
+\qr{515.00}{663.00}{8.03}
+\qr{525.00}{663.00}{2.03}
+\qr{531.00}{663.00}{2.03}
+\qr{535.00}{663.00}{4.03}
+\qr{493.00}{665.00}{2.03}
+\qr{497.00}{665.00}{4.03}
+\qr{503.00}{665.00}{6.03}
+\qr{517.00}{665.00}{4.03}
+\qr{525.00}{665.00}{6.03}
+\qr{495.00}{667.00}{2.03}
+\qr{501.00}{667.00}{2.03}
+\qr{509.00}{667.00}{4.03}
+\qr{525.00}{667.00}{14.03}
+\qr{489.00}{669.00}{6.03}
+\qr{497.00}{669.00}{4.03}
+\qr{505.00}{669.00}{6.03}
+\qr{519.00}{669.00}{6.03}
+\qr{527.00}{669.00}{2.03}
+\qr{537.00}{669.00}{2.03}
+\qr{489.00}{671.00}{2.03}
+\qr{493.00}{671.00}{6.03}
+\qr{501.00}{671.00}{2.03}
+\qr{505.00}{671.00}{4.03}
+\qr{511.00}{671.00}{6.03}
+\qr{525.00}{671.00}{2.03}
+\qr{529.00}{671.00}{2.03}
+\qr{535.00}{671.00}{4.03}
+\qr{489.00}{673.00}{2.03}
+\qr{497.00}{673.00}{4.03}
+\qr{507.00}{673.00}{10.03}
+\qr{521.00}{673.00}{6.03}
+\qr{535.00}{673.00}{2.03}
+\qr{489.00}{675.00}{6.03}
+\qr{501.00}{675.00}{2.03}
+\qr{515.00}{675.00}{4.03}
+\qr{521.00}{675.00}{10.03}
+\qr{533.00}{675.00}{6.03}
+\qr{505.00}{677.00}{2.03}
+\qr{513.00}{677.00}{2.03}
+\qr{519.00}{677.00}{4.03}
+\qr{529.00}{677.00}{6.03}
+\qr{537.00}{677.00}{2.03}
+\qr{489.00}{679.00}{14.03}
+\qr{509.00}{679.00}{2.03}
+\qr{513.00}{679.00}{4.03}
+\qr{519.00}{679.00}{4.03}
+\qr{525.00}{679.00}{2.03}
+\qr{529.00}{679.00}{4.03}
+\qr{535.00}{679.00}{4.03}
+\qr{489.00}{681.00}{2.03}
+\qr{501.00}{681.00}{2.03}
+\qr{507.00}{681.00}{4.03}
+\qr{519.00}{681.00}{4.03}
+\qr{529.00}{681.00}{2.03}
+\qr{535.00}{681.00}{4.03}
+\qr{489.00}{683.00}{2.03}
+\qr{493.00}{683.00}{6.03}
+\qr{501.00}{683.00}{2.03}
+\qr{505.00}{683.00}{10.03}
+\qr{517.00}{683.00}{20.03}
+\qr{489.00}{685.00}{2.03}
+\qr{493.00}{685.00}{6.03}
+\qr{501.00}{685.00}{2.03}
+\qr{505.00}{685.00}{2.03}
+\qr{509.00}{685.00}{2.03}
+\qr{513.00}{685.00}{4.03}
+\qr{519.00}{685.00}{4.03}
+\qr{525.00}{685.00}{8.03}
+\qr{537.00}{685.00}{2.03}
+\qr{489.00}{687.00}{2.03}
+\qr{493.00}{687.00}{6.03}
+\qr{501.00}{687.00}{2.03}
+\qr{505.00}{687.00}{2.03}
+\qr{511.00}{687.00}{2.03}
+\qr{515.00}{687.00}{2.03}
+\qr{537.00}{687.00}{2.03}
+\qr{489.00}{689.00}{2.03}
+\qr{501.00}{689.00}{2.03}
+\qr{507.00}{689.00}{4.03}
+\qr{521.00}{689.00}{4.03}
+\qr{527.00}{689.00}{2.03}
+\qr{537.00}{689.00}{2.03}
+\qr{489.00}{691.00}{14.03}
+\qr{507.00}{691.00}{4.03}
+\qr{513.00}{691.00}{4.03}
+\qr{519.00}{691.00}{2.03}
+\qr{523.00}{691.00}{2.03}
+\qr{527.00}{691.00}{12.03}
+
+% ---- score table (x 302--586, y 707--779)
+\hl{302.2}{707.9}{283.8}
+\hl{302.2}{736.4}{283.8}
+\hl{302.2}{778.9}{283.8}
+\vl{302.4}{707.7}{71.4}
+\vl{344.9}{707.7}{71.4}
+\vl{387.4}{707.7}{71.4}
+\vl{429.9}{707.7}{71.4}
+\vl{472.6}{707.7}{71.4}
+\vl{515.1}{707.7}{71.4}
+\vl{585.9}{707.7}{71.4}
+\atc{323.6}{726.2}{1}
+\atc{366.1}{726.2}{2}
+\atc{408.7}{726.2}{3}
+\atc{451.2}{726.2}{4}
+\atc{493.8}{724.4}{\footnotesize penalty}
+\atc{550.5}{726.2}{Total}
+
+% ---- scratch work label and copyright
+\atc{129.7}{748.0}{\Large SCRATCH WORK AREA}
+\atc{129.7}{765.9}{\Large (this area will not be graded)}
+\at{39.6}{779.2}{\normalsize \copyright{} 2026 Larry Herman; all rights reserved}
+
+\end{picture}
+\end{document}

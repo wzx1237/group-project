@@ -66,7 +66,7 @@ class Label:
     Capture affected decisions before a DELETE cascades away their label links.
     """
     with self.get_worker() as cursor:
-      cursor.execute('SELECT exam_id FROM exam WHERE exam_id=%s FOR UPDATE', (exam_ID,))
+      cursor.execute('SELECT exam_id FROM assignment WHERE exam_id=%s FOR UPDATE', (exam_ID,))
       cursor.execute('SELECT record_id FROM decision_label WHERE exam_id=%s AND label_id=%s ORDER BY record_id', (exam_ID,label_ID))
       records = [row['record_id'] for row in cursor.fetchall()]
       if values is None:
@@ -78,3 +78,23 @@ class Label:
         self._lock_decision(cursor, record, exam_ID)
         self._recalculate_score(cursor, record, exam_ID)
       return changed
+
+
+def lock_question_labels(conn, exam_id, qid) -> list[dict]:
+    """Read label definitions under shared locks so grading sees a stable rubric."""
+    return conn.execute(
+        """SELECT l.* FROM label l JOIN rubric_label rl USING(exam_id,label_id)
+        WHERE rl.exam_id=%s AND rl.qid=%s ORDER BY l.label_id FOR SHARE OF l""",
+        (exam_id, qid),
+    ).fetchall()
+
+
+def exam_selected_labels(conn, exam_id, uid) -> list[dict]:
+    """Exam selected labels; return rows in query order."""
+    return conn.execute(
+        """SELECT l.*,dl.record_id,dl.directory_id FROM decision_label dl
+        JOIN label l ON (l.exam_id,l.label_id)=(dl.exam_id,dl.label_id)
+        JOIN decision d ON (d.exam_id,d.record_id)=(dl.exam_id,dl.record_id)
+        WHERE dl.exam_id=%s AND (%s::text IS NULL OR d.uid=%s) ORDER BY l.label_id""",
+        (exam_id, uid, uid),
+    ).fetchall()

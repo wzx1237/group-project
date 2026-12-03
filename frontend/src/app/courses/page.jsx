@@ -1,123 +1,606 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { CourseCard } from '@/components/dashboard/courseCard'
+import { ChevronDown, ChevronUp, Image as ImageIcon, Pencil } from 'lucide-react'
+import { PageNotice } from '@/components/layout/PageNotice'
+import { Button } from '@/components/ui/Button'
 import { useCourse } from '@/context/CourseContext'
-import { getStaff, getStudents } from '@/exam-distribution/lib/api'
+import { useCourseRoster } from '@/hooks/useCourseRoster'
+import { createCourse, updateCourse } from '@/exam-distribution/lib/api'
 import styles from './courses.module.css'
 
 const GRADEFLOW_COLORS = [
-  '#0f6e56', // Primary GradeFlow Emerald
-  '#115e59', // Deep Forest Teal
-  '#1e4e5f', // Slate Teal
-  '#2d5a4c', // Sage Pine
-  '#0d9488', // Vibrant Teal
+  '#0f6e56', // primary gradeflow emerald
+  '#115e59', // deep forest teal
+  '#1e4e5f', // slate teal
+  '#2d5a4c', // sage pine
+  '#0d9488', // vibrant teal
 ]
 
-const DEFAULT_TAS = [
-  {
-    id: 'ta-1',
-    initials: 'MR',
-    name: 'Maya Rivera',
-    email: 'mrivera@umd.edu',
-    role: 'TA',
-    questions: 'Q1, Q3',
-  },
-  {
-    id: 'ta-2',
-    initials: 'SK',
-    name: 'Sarah Kim',
-    email: 'skim@umd.edu',
-    role: 'TA',
-    questions: 'Q1, Q2',
-  },
-  {
-    id: 'ta-3',
-    initials: 'AT',
-    name: 'Arjun Taylor',
-    email: 'ataylor@umd.edu',
-    role: 'TA',
-    questions: 'Q2, Q3, Q4',
-  },
-]
-
-function getInitials(nameOrEmail = '') {
-  const parts = nameOrEmail.trim().split(/\s+/)
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-  }
-  return nameOrEmail.slice(0, 2).toUpperCase() || 'TA'
+// Precedence of semesters: Spring comes first, then Summer then Fall, then Winter
+const SEMESTER_ORDER = {
+  spring: 1,
+  summer: 2,
+  fall: 3,
+  winter: 4,
+  other: 5,
 }
 
-/**
- * main courses page
- */
+// Parses a term string like "Spring 2026", "Fall 2026", "Summer 2025" into semester, year, and canonical display name
+function parseTerm(termStr) {
+  if (!termStr || typeof termStr !== 'string') {
+    return { semester: 'other', year: 0, displayName: 'Other' }
+  }
+  const clean = termStr.trim()
+  const lower = clean.toLowerCase()
+
+  let semester = 'other'
+  let semesterDisplay = ''
+  if (lower.includes('spring')) {
+    semester = 'spring'
+    semesterDisplay = 'Spring'
+  } else if (lower.includes('summer')) {
+    semester = 'summer'
+    semesterDisplay = 'Summer'
+  } else if (lower.includes('fall')) {
+    semester = 'fall'
+    semesterDisplay = 'Fall'
+  } else if (lower.includes('winter')) {
+    semester = 'winter'
+    semesterDisplay = 'Winter'
+  }
+
+  const fourDigit = clean.match(/(?:^|\D)(19\d{2}|20\d{2})(?!\d)/)
+  let year = 0
+  if (fourDigit) {
+    year = parseInt(fourDigit[1], 10)
+  } else {
+    const twoDigit = clean.match(/(?:^|\D)'?([2-9]\d)(?!\d)/)
+    if (twoDigit) {
+      year = 2000 + parseInt(twoDigit[1], 10)
+    }
+  }
+
+  let displayName = clean
+  if (semesterDisplay && year) {
+    displayName = `${semesterDisplay} ${year}`
+  } else if (semesterDisplay) {
+    displayName = semesterDisplay
+  } else if (year) {
+    displayName = `${year}`
+  }
+
+  return { semester, year, displayName }
+}
+
+// one course card on the dashboard without bottom footer buttons
+function CourseTile({ course, color, onOpen, isMenuOpen, onToggleMenu, onEditCourse, onSetImage }) {
+  const courseId = course.id ?? course.course_id
+  const { studentCount, taCount } = useCourseRoster(courseId)
+  const courseFullTitle = [course.code, course.title || course.instructor?.toUpperCase()].filter(Boolean).join(' · ')
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      className={styles.courseCard}
+      onClick={() => onOpen()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          onOpen()
+        }
+      }}
+    >
+      {/* gradeflow banner (emerald color or custom uploaded image) */}
+      <div
+        className={styles.cardBanner}
+        style={{
+          backgroundColor: color,
+          backgroundImage: course.image ? `url(${course.image})` : undefined,
+        }}
+      >
+        <span className={styles.roleBadge}>
+          {course.role === 'instructor' ? 'Professor' : 'TA'}
+        </span>
+        <button
+          type="button"
+          className={styles.threeButtonMenu}
+          aria-label="Course options"
+          aria-haspopup="true"
+          aria-expanded={isMenuOpen}
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggleMenu(courseId)
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="12" cy="5" r="2" />
+            <circle cx="12" cy="12" r="2" />
+            <circle cx="12" cy="19" r="2" />
+          </svg>
+        </button>
+
+        {/* Options Dropdown Menu */}
+        {isMenuOpen && (
+          <div
+            className={styles.optionsMenu}
+            role="menu"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.optionsMenuItem}
+              onClick={(e) => {
+                e.stopPropagation()
+                onEditCourse(course)
+              }}
+            >
+              <Pencil size={14} className={styles.menuIcon} />
+              <span>Edit course details</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.optionsMenuItem}
+              onClick={(e) => {
+                e.stopPropagation()
+                onSetImage(course)
+              }}
+            >
+              <ImageIcon size={14} className={styles.menuIcon} />
+              <span>{course.image ? 'Change card image' : 'Add image to card'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className={styles.cardBody}>
+        <h2
+          className={styles.cardCourseTitle}
+          style={{ color }}
+          title={courseFullTitle}
+        >
+          {courseFullTitle}
+        </h2>
+        <p className={styles.cardCourseCode}>{course.code}</p>
+        <p className={styles.cardTerm}>
+          {[
+            course.term,
+            studentCount != null && `${studentCount} students`,
+            taCount != null && `${taCount} ${taCount === 1 ? 'TA' : 'TAs'}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function AddCourseDialog({ initialTerm = '', onClose, onCreated }) {
+  const [form, setForm] = useState({ code: '', title: '', term: initialTerm || '' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    const payload = {
+      code: form.code.trim(),
+      title: form.title.trim(),
+      term: form.term.trim(),
+    }
+    if (!payload.code || !payload.term) {
+      setError('Enter a course code and term')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await onCreated(await createCourse(payload))
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-labelledby="add-course-title">
+      <form className={styles.dialog} onSubmit={handleSubmit}>
+        <h2 id="add-course-title" className={styles.dialogTitle}>Add course</h2>
+        <label className={styles.field}>
+          Course code
+          <input
+            className={styles.input}
+            required
+            placeholder="e.g. CMSC451"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+          />
+        </label>
+        <label className={styles.field}>
+          Title (optional)
+          <input
+            className={styles.input}
+            placeholder="e.g. Design and Analysis of Computer Algorithms"
+            value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+          />
+        </label>
+        <label className={styles.field}>
+          Term
+          <input
+            className={styles.input}
+            required
+            placeholder="e.g. Spring 2026, Fall 2026"
+            value={form.term}
+            onChange={(e) => setForm({ ...form, term: e.target.value })}
+          />
+        </label>
+        {error && <p className={styles.formError}>{error}</p>}
+        <div className={styles.dialogActions}>
+          <Button onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Creating…' : 'Create course'}
+          </Button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function EditCourseDialog({ course, onClose, onUpdated }) {
+  const [form, setForm] = useState({
+    code: course.code || '',
+    title: course.title || '',
+    term: course.term || '',
+  })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    const payload = {
+      code: form.code.trim(),
+      title: form.title.trim(),
+      term: form.term.trim(),
+    }
+    if (!payload.code || !payload.term) {
+      setError('Enter a course code and term')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await onUpdated(course.id ?? course.course_id, payload)
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-labelledby="edit-course-title">
+      <form className={styles.dialog} onSubmit={handleSubmit}>
+        <h2 id="edit-course-title" className={styles.dialogTitle}>Edit course details</h2>
+        <p className={styles.dialogSubtitle}>Update course code, title, or academic term.</p>
+        <label className={styles.field}>
+          Course code
+          <input
+            className={styles.input}
+            required
+            placeholder="e.g. CMSC250"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+          />
+        </label>
+        <label className={styles.field}>
+          Title (optional)
+          <input
+            className={styles.input}
+            placeholder="e.g. Discrete Structures"
+            value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+          />
+        </label>
+        <label className={styles.field}>
+          Term
+          <input
+            className={styles.input}
+            required
+            placeholder="e.g. Fall 2026, Spring 2026"
+            value={form.term}
+            onChange={(e) => setForm({ ...form, term: e.target.value })}
+          />
+        </label>
+        {error && <p className={styles.formError}>{error}</p>}
+        <div className={styles.dialogActions}>
+          <Button onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save changes'}
+          </Button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function SetCardImageDialog({ course, color, onClose, onUpdated }) {
+  const [image, setImage] = useState(course.image || '')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  function handleFileChange(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('Please select a valid image file (PNG, JPG, etc.)')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = (event) => {
+      setImage(event.target.result)
+      setError('')
+    }
+    reader.onerror = () => setError('Failed to read image file')
+    reader.readAsDataURL(file)
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      await onUpdated(course.id ?? course.course_id, { image: image || '' })
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-labelledby="card-image-title">
+      <form className={styles.dialog} onSubmit={handleSubmit}>
+        <h2 id="card-image-title" className={styles.dialogTitle}>Course card image</h2>
+        <p className={styles.dialogSubtitle}>
+          Set a banner image for the green section of <strong>{course.code}</strong>.
+        </p>
+
+        {/* Live Preview */}
+        <div
+          className={styles.imagePreviewBox}
+          style={{
+            backgroundColor: color,
+            backgroundImage: image ? `url(${image})` : undefined,
+          }}
+        >
+          {!image && <span className={styles.imagePreviewEmpty}>Default color banner</span>}
+        </div>
+
+        <label className={styles.field}>
+          Upload image file
+          <input
+            type="file"
+            accept="image/*"
+            className={styles.input}
+            onChange={handleFileChange}
+          />
+        </label>
+
+        <label className={styles.field}>
+          Or paste image URL
+          <input
+            className={styles.input}
+            placeholder="https://example.com/banner.jpg"
+            value={image}
+            onChange={(e) => setImage(e.target.value)}
+          />
+        </label>
+
+        {error && <p className={styles.formError}>{error}</p>}
+
+        <div className={styles.dialogActions}>
+          {image && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setImage('')}
+              disabled={saving}
+              style={{ marginRight: 'auto' }}
+            >
+              Remove image
+            </Button>
+          )}
+          <Button onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save image'}
+          </Button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+// Main courses dashboard page grouped by semester and year
 export default function CoursesDashboardPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { course, assignments, signOut } = useCourse() || {}
-  const [staff, setStaff] = useState(null)
-  const [taList, setTaList] = useState(DEFAULT_TAS)
-  const [newTaInput, setNewTaInput] = useState('')
-  const [studentCount, setStudentCount] = useState(null)
-  const [selectedCourseId, setSelectedCourseId] = useState(null)
-  const [showStaffPage, setShowStaffPage] = useState(false)
+  const { courses, loading, error, refresh, signOut } = useCourse() || {}
+  const [showAddCourse, setShowAddCourse] = useState(false)
+  const [showOlderCourses, setShowOlderCourses] = useState(false)
 
+  // Options menu and dialog state
+  const [openMenuCourseId, setOpenMenuCourseId] = useState(null)
+  const [editingCourse, setEditingCourse] = useState(null)
+  const [imageCourse, setImageCourse] = useState(null)
+
+  // clear any stale local course overrides so dashboard always matches backend data
   useEffect(() => {
-    getStaff()
-      .then((data) => {
-        setStaff(data)
-        if (Array.isArray(data) && data.length > 0) {
-          const normalized = data
-            .filter((member) => member.role?.toLowerCase() !== 'professor')
-            .map((member, idx) => ({
-              id: member.directory_id || member.id || member.email || `ta-${idx}`,
-              initials:
-                member.initials ||
-                getInitials(member.name || member.directory_id || member.email),
-              name:
-                member.name ||
-                member.directory_id ||
-                member.directoryId ||
-                'Course TA',
-              email:
-                member.email ||
-                `${member.directory_id || member.directoryId || 'ta'}@umd.edu`,
-              role: 'TA',
-              questions: Array.isArray(member.questions)
-                ? member.questions.join(', ')
-                : member.questions ||
-                  DEFAULT_TAS[idx % DEFAULT_TAS.length]?.questions ||
-                  '—',
-            }))
-          if (normalized.length > 0) {
-            setTaList(normalized)
-          }
-        }
-      })
-      .catch(() => {})
-
-    getStudents()
-      .then((students) => setStudentCount(students.length))
-      .catch(() => {})
+    if (typeof window === 'undefined') return
+    try {
+      localStorage.removeItem('gradeflow_course_customizations')
+    } catch {}
   }, [])
 
-  const forceEmpty = searchParams?.get('empty') === '1'
-  const hasNoCourses =
-    forceEmpty ||
-    !course ||
-    (Array.isArray(course) && course.length === 0) ||
-    (!course.code && !course.name && !course.id)
-
-  const handleSignOut = () => {
-    if (typeof signOut === 'function') {
-      signOut()
+  // Close options menu when clicking outside or pressing Escape
+  useEffect(() => {
+    function handlePointerDown(e) {
+      if (!e.target.closest(`.${styles.optionsMenu}`) && !e.target.closest(`.${styles.threeButtonMenu}`)) {
+        setOpenMenuCourseId(null)
+      }
     }
-    router.push('/login')
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        setOpenMenuCourseId(null)
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [])
+
+  const isInstructor = courses?.some((c) => c.role === 'instructor') || !courses?.length
+
+  async function handleCourseCreated(course) {
+    await refresh()
+    setShowAddCourse(false)
+    router.push(`/courses/${course.course_id || course.id}`)
   }
 
-  // 0. "No courses" Empty State View
+  async function handleUpdateCourse(courseId, updates) {
+    // persist to backend and refresh shared course context so all pages stay consistent
+    await updateCourse(courseId, updates)
+    if (typeof refresh === 'function') {
+      await refresh()
+    }
+    setEditingCourse(null)
+    setImageCourse(null)
+  }
+
+  const forceEmpty = searchParams?.get('empty') === '1'
+  const hasNoCourses = forceEmpty || !courses?.length
+
+  // terminates the active staff session and redirects to login
+  const handleSignOut = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' })
+    } finally {
+      router.push('/login')
+    }
+  }
+
+  // Consistent color mapping for each course
+  const courseColorMap = useMemo(() => {
+    const map = {}
+    courses?.forEach((c, index) => {
+      map[c.id ?? c.course_id] = GRADEFLOW_COLORS[index % GRADEFLOW_COLORS.length]
+    })
+    return map
+  }, [courses])
+
+  // Group and sort courses by semester and year
+  const { currentGroups, olderGroups } = useMemo(() => {
+    if (!courses || courses.length === 0) {
+      return { currentGroups: [], olderGroups: [] }
+    }
+
+    const groupsMap = new Map()
+    for (const course of courses) {
+      const parsed = parseTerm(course.term)
+      const key = parsed.displayName
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          ...parsed,
+          key,
+          courses: [],
+        })
+      }
+      groupsMap.get(key).courses.push(course)
+    }
+
+    // Sort groups:
+    // 1. By year descending (newer year first, e.g. 2026 before 2025)
+    // 2. By semester order within the same year: Spring -> Summer -> Fall -> Winter
+    const sortedGroups = Array.from(groupsMap.values()).sort((a, b) => {
+      if (b.year !== a.year) {
+        return b.year - a.year
+      }
+      const orderA = SEMESTER_ORDER[a.semester] ?? 5
+      const orderB = SEMESTER_ORDER[b.semester] ?? 5
+      if (orderA !== orderB) {
+        return orderA - orderB
+      }
+      return a.displayName.localeCompare(b.displayName)
+    })
+
+    // Sort courses alphabetically by code within each group
+    for (const group of sortedGroups) {
+      group.courses.sort((a, b) => (a.code || '').localeCompare(b.code || ''))
+    }
+
+    // Split into current year groups and older groups
+    const years = sortedGroups.map((g) => g.year).filter((y) => y > 0)
+    const maxYear = years.length > 0 ? Math.max(...years) : 0
+
+    let current = sortedGroups
+    let older = []
+
+    if (maxYear > 0) {
+      current = sortedGroups.filter((g) => g.year === maxYear || g.year === 0)
+      older = sortedGroups.filter((g) => g.year > 0 && g.year < maxYear)
+    }
+
+    return { currentGroups: current, olderGroups: older }
+  }, [courses])
+
+  const addCourseDialog = showAddCourse && (
+    <AddCourseDialog
+      initialTerm={currentGroups[0]?.displayName || 'Fall 2026'}
+      onClose={() => setShowAddCourse(false)}
+      onCreated={handleCourseCreated}
+    />
+  )
+
+  const editCourseDialog = editingCourse && (
+    <EditCourseDialog
+      course={editingCourse}
+      onClose={() => setEditingCourse(null)}
+      onUpdated={handleUpdateCourse}
+    />
+  )
+
+  const setImageDialog = imageCourse && (
+    <SetCardImageDialog
+      course={imageCourse}
+      color={courseColorMap[imageCourse.id ?? imageCourse.course_id] || GRADEFLOW_COLORS[0]}
+      onClose={() => setImageCourse(null)}
+      onUpdated={handleUpdateCourse}
+    />
+  )
+
+  // 0. loading and error states
+  if (loading) return <PageNotice title="Loading…" back={false} />
+  if (error && !courses?.length) {
+    return (
+      <PageNotice title="Could not load your courses" actionLabel="Try again" onAction={refresh}>
+        {error}
+      </PageNotice>
+    )
+  }
+
+  // 1. empty state view when staff member has no assigned courses
   if (hasNoCourses) {
     return (
       <main className={styles.page}>
@@ -143,27 +626,32 @@ export default function CoursesDashboardPage() {
             If you’re a TA, ask your course’s professor to add you with your UMD email.
           </p>
 
-          <button
-            type="button"
-            className={styles.signOutButton}
-            onClick={handleSignOut}
-          >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          <div className={styles.emptyActions}>
+            <Button variant="primary" onClick={() => setShowAddCourse(true)}>
+              Add course
+            </Button>
+            <button
+              type="button"
+              className={styles.signOutButton}
+              onClick={handleSignOut}
             >
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-            Sign out
-          </button>
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              Sign out
+            </button>
+          </div>
 
           <div className={styles.studentNoticeBox}>
             <svg
@@ -185,509 +673,112 @@ export default function CoursesDashboardPage() {
             </span>
           </div>
         </div>
+        {addCourseDialog}
       </main>
     )
   }
 
-  const alertCount = Array.isArray(assignments)
-    ? assignments.filter(
-        (a) =>
-          a.status === 'Failed' ||
-          a.status === 'Needs assignment' ||
-          a.status === 'failed' ||
-          a.status === 'needs_assignment'
-      ).length
-    : 0
-
-  const cardColor = course?.color || GRADEFLOW_COLORS[0]
-  const courseCode = course?.code || course?.name || 'CMSC250'
-  const courseFullTitle =
-    course?.fullTitle ||
-    course?.title ||
-    `${courseCode} · ${course?.instructor || 'Course'}`
-  const taCount = taList.length
-
-  const activeAssignmentName =
-    assignments?.[1]?.title ||
-    assignments?.[1]?.name ||
-    assignments?.[0]?.title ||
-    assignments?.[0]?.name ||
-    'Quiz 03'
-
-  const instructorInitials = getInitials(course?.instructor || 'LH')
-
-  const handleAddTa = (e) => {
-    e.preventDefault()
-    const raw = newTaInput.trim()
-    if (!raw) return
-
-    const email = raw.includes('@') ? raw : `${raw}@umd.edu`
-    const handle = email.split('@')[0]
-    const formattedName = handle
-      .split(/[._-]/)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' ')
-
-    const newTa = {
-      id: `ta-${Date.now()}`,
-      initials: getInitials(formattedName),
-      name: formattedName,
-      email,
-      role: 'TA',
-      questions: '—',
-    }
-
-    setTaList((prev) => [...prev, newTa])
-    setNewTaInput('')
-  }
-
-  const handleRemoveTa = (id) => {
-    setTaList((prev) => prev.filter((ta) => ta.id !== id))
-  }
-
-  // 1. Course Staff Management View
-  if (showStaffPage) {
-    const totalPeopleCount = 1 + taList.length
-
-    return (
-      <main className={styles.page}>
-        <div className={styles.headerRow}>
-          <div className={styles.heading}>
-            <h1 className={styles.title}>Course staff</h1>
-            <p className={styles.details}>
-              {courseFullTitle} · {course?.term || 'Fall 2026'}
-            </p>
-          </div>
-          <button
-            type="button"
-            className={styles.backButton}
-            onClick={() => setShowStaffPage(false)}
-          >
-            ← Back to courses
-          </button>
-        </div>
-
-        <div className={styles.staffContentGrid}>
-          {/* Left Column: Staff Table Card */}
-          <section className={styles.staffCard}>
-            <div className={styles.staffCardHeader}>
-              <h2 className={styles.staffCardTitle}>Staff</h2>
-              <p className={styles.staffCardSubtext}>
-                {totalPeopleCount}{' '}
-                {totalPeopleCount === 1 ? 'person' : 'people'} · Assignments
-                shown for {activeAssignmentName}
-              </p>
-            </div>
-
-            <table className={styles.staffTable}>
-              <thead>
-                <tr className={styles.staffTableHeadRow}>
-                  <th className={styles.staffTh}>Name</th>
-                  <th className={styles.staffTh}>Role</th>
-                  <th className={styles.staffTh}>
-                    {activeAssignmentName} questions
-                  </th>
-                  <th className={styles.staffTh} aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {/* Logged-in Professor Row */}
-                <tr className={styles.staffTrYou}>
-                  <td className={styles.staffTd}>
-                    <div className={styles.personCell}>
-                      <span className={styles.staffAvatar}>
-                        {instructorInitials}
-                      </span>
-                      <div className={styles.personInfo}>
-                        <span className={styles.personName}>You</span>
-                        <span className={styles.personEmail}>
-                          Signed in with UMD
-                        </span>
-                      </div>
-                    </div>
-                  </td>
-                  <td className={styles.staffTd}>
-                    <span className={styles.roleProfessor}>Professor</span>
-                  </td>
-                  <td className={styles.staffTd}>
-                    <span className={styles.questionsText}>—</span>
-                  </td>
-                  <td className={styles.staffTdAction} />
-                </tr>
-
-                {/* TA Rows */}
-                {taList.map((ta) => (
-                  <tr key={ta.id} className={styles.staffTr}>
-                    <td className={styles.staffTd}>
-                      <div className={styles.personCell}>
-                        <span className={styles.staffAvatar}>
-                          {ta.initials}
-                        </span>
-                        <div className={styles.personInfo}>
-                          <span className={styles.personName}>{ta.name}</span>
-                          <span className={styles.personEmail}>{ta.email}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td className={styles.staffTd}>
-                      <span className={styles.roleTa}>{ta.role}</span>
-                    </td>
-                    <td className={styles.staffTd}>
-                      <span className={styles.questionsText}>
-                        {ta.questions}
-                      </span>
-                    </td>
-                    <td className={styles.staffTdAction}>
-                      <button
-                        type="button"
-                        className={styles.removeButton}
-                        onClick={() => handleRemoveTa(ta.id)}
-                      >
-                        <svg
-                          width="14"
-                          height="14"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <polyline points="3 6 5 6 21 6" />
-                          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                          <path d="M10 11v6" />
-                          <path d="M14 11v6" />
-                          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                        </svg>
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <div className={styles.staffTableFooter}>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
-              <span>
-                Removing a TA ends their access to this course. Their grades and
-                comments stay in the change log.
-              </span>
-            </div>
-          </section>
-
-          {/* Right Column: Add a TA + What TAs can do */}
-          <aside className={styles.staffSidebar}>
-            <form className={styles.sideCard} onSubmit={handleAddTa}>
-              <h2 className={styles.sideCardTitle}>Add a TA</h2>
-              <div className={styles.inputGroup}>
-                <label htmlFor="ta-email-input" className={styles.inputLabel}>
-                  UMD email or Directory ID
-                </label>
-                <div className={styles.inputWrapper}>
-                  <svg
-                    className={styles.inputIcon}
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                  </svg>
-                  <input
-                    id="ta-email-input"
-                    type="text"
-                    className={styles.textInput}
-                    placeholder="e.g. jdoe@umd.edu or jdoe"
-                    value={newTaInput}
-                    onChange={(e) => setNewTaInput(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <button type="submit" className={styles.addTaButton}>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                  <line x1="19" y1="8" x2="19" y2="14" />
-                  <line x1="22" y1="11" x2="16" y2="11" />
-                </svg>
-                Add TA
-              </button>
-
-              <p className={styles.helperText}>
-                They&apos;ll see this course the next time they sign in with
-                UMD.
-              </p>
-            </form>
-
-            <div className={styles.sideCard}>
-              <h2 className={styles.sideCardTitle}>What TAs can do</h2>
-              <ul className={styles.permissionList}>
-                {[
-                  'Grade and comment on every exam',
-                  'Edit rubrics and answer keys',
-                  'Upload exams and assign graders',
-                  'Release grades and student reports',
-                ].map((item) => (
-                  <li key={item} className={styles.permissionItem}>
-                    <svg
-                      className={styles.checkIcon}
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className={styles.permissionFooter}>
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                </svg>
-                <span>Only you can add or remove TAs.</span>
-              </div>
-            </div>
-          </aside>
-        </div>
-      </main>
-    )
-  }
-
-  // 2. Expanded Course Assignments Table View
-  if (selectedCourseId) {
-    return (
-      <main className={styles.page}>
-        <div className={styles.headerRow}>
-          <div className={styles.heading}>
-            <h1 className={styles.title}>Courses</h1>
-            <p className={styles.details}>{course?.term} · 1 course</p>
-          </div>
-          <div className={styles.headerActions}>
-            <button
-              type="button"
-              className={styles.backButton}
-              onClick={() => setShowStaffPage(true)}
-            >
-              Manage TAs ({taCount})
-            </button>
-            <button
-              type="button"
-              className={styles.backButton}
-              onClick={() => setSelectedCourseId(null)}
-            >
-              ← Back to Courses
-            </button>
-          </div>
-        </div>
-        <CourseCard
-          course={course}
-          assignments={assignments}
-          staff={staff}
-          studentCount={studentCount}
-          onOpenStaff={() => setShowStaffPage(true)}
-        />
-      </main>
-    )
-  }
-
-  // 3. Default Canvas-Style Course Card Grid View
+  // 2. grouped course card grid view matching the dashboard design
   return (
     <main className={styles.page}>
       <div className={styles.headerRow}>
         <div className={styles.heading}>
           <h1 className={styles.title}>Courses</h1>
-          <p className={styles.details}>{course?.term} · 1 course</p>
+          <p className={styles.details}>
+            {[
+              `${courses.length} ${courses.length === 1 ? 'course' : 'courses'}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
         </div>
+        {isInstructor && (
+          <Button variant="primary" onClick={() => setShowAddCourse(true)}>
+            Add course
+          </Button>
+        )}
       </div>
 
-      <div className={styles.cardGrid}>
-        <div
-          role="button"
-          tabIndex={0}
-          className={styles.courseCard}
-          onClick={() => setSelectedCourseId(course?.id || courseCode)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              setSelectedCourseId(course?.id || courseCode)
-            }
-          }}
+      {currentGroups.map((group) => (
+        <section key={group.key} className={styles.termSection}>
+          <h2 className={styles.termTitle}>{group.displayName}</h2>
+          <div className={styles.cardGrid}>
+            {group.courses.map((course) => {
+              const cId = course.id ?? course.course_id
+              return (
+                <CourseTile
+                  key={cId}
+                  course={course}
+                  color={courseColorMap[cId] || GRADEFLOW_COLORS[0]}
+                  onOpen={() => router.push(`/courses/${cId}`)}
+                  isMenuOpen={openMenuCourseId === cId}
+                  onToggleMenu={(id) => setOpenMenuCourseId((prev) => (prev === id ? null : id))}
+                  onEditCourse={(c) => {
+                    setOpenMenuCourseId(null)
+                    setEditingCourse(c)
+                  }}
+                  onSetImage={(c) => {
+                    setOpenMenuCourseId(null)
+                    setImageCourse(c)
+                  }}
+                />
+              )
+            })}
+          </div>
+        </section>
+      ))}
+
+      <div className={styles.olderCoursesSection}>
+        <button
+          type="button"
+          className={styles.olderCoursesToggle}
+          onClick={() => setShowOlderCourses(!showOlderCourses)}
         >
-          {/* GradeFlow Emerald Banner */}
-          <div
-            className={styles.cardBanner}
-            style={{ backgroundColor: cardColor }}
-          >
-            <span className={styles.roleBadge}>
-              {course?.role || 'Professor'}
-            </span>
-            <button
-              type="button"
-              className={styles.threeButtonMenu}
-              aria-label="Course options"
-              onClick={(e) => {
-                e.stopPropagation()
-              }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <circle cx="12" cy="5" r="2" />
-                <circle cx="12" cy="12" r="2" />
-                <circle cx="12" cy="19" r="2" />
-              </svg>
-            </button>
+          {showOlderCourses ? 'Hide older courses' : 'See older courses'}
+          {showOlderCourses ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+
+        {showOlderCourses && (
+          <div className={styles.olderCoursesContent}>
+            {olderGroups.length === 0 ? (
+              <p className={styles.noOlderCourses}>No older courses to display.</p>
+            ) : (
+              olderGroups.map((group) => (
+                <section key={group.key} className={styles.termSection}>
+                  <h2 className={styles.termTitle}>{group.displayName}</h2>
+                  <div className={styles.cardGrid}>
+                    {group.courses.map((course) => {
+                      const cId = course.id ?? course.course_id
+                      return (
+                        <CourseTile
+                          key={cId}
+                          course={course}
+                          color={courseColorMap[cId] || GRADEFLOW_COLORS[0]}
+                          onOpen={() => router.push(`/courses/${cId}`)}
+                          isMenuOpen={openMenuCourseId === cId}
+                          onToggleMenu={(id) => setOpenMenuCourseId((prev) => (prev === id ? null : id))}
+                          onEditCourse={(c) => {
+                            setOpenMenuCourseId(null)
+                            setEditingCourse(c)
+                          }}
+                          onSetImage={(c) => {
+                            setOpenMenuCourseId(null)
+                            setImageCourse(c)
+                          }}
+                        />
+                      )
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
           </div>
-
-          <div className={styles.cardBody}>
-            <h2
-              className={styles.cardCourseTitle}
-              style={{ color: cardColor }}
-              title={courseFullTitle}
-            >
-              {courseFullTitle}
-            </h2>
-            <p className={styles.cardCourseCode}>{courseCode}</p>
-            <p className={styles.cardTerm}>
-              {course?.term} · {studentCount ?? 6} students · {taCount}{' '}
-              {taCount === 1 ? 'TA' : 'TAs'}
-            </p>
-          </div>
-
-          <div className={styles.cardFooter}>
-            {/* Needs Attention / Alerts Icon */}
-            <span className={styles.cardIcon} title="Needs attention">
-              {alertCount > 0 && (
-                <span className={styles.badge}>{alertCount}</span>
-              )}
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-            </span>
-
-            {/* Exams / Assignments Icon */}
-            <span
-              className={styles.cardIcon}
-              title={`${assignments?.length || 0} Exams`}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="16" y1="13" x2="8" y2="13" />
-                <line x1="16" y1="17" x2="8" y2="17" />
-              </svg>
-            </span>
-
-            {/* Manage TAs / Staff Roster Icon */}
-            <button
-              type="button"
-              className={styles.cardIconButton}
-              title="Manage Course Staff & TAs"
-              onClick={(e) => {
-                e.stopPropagation()
-                setShowStaffPage(true)
-              }}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-            </button>
-
-            {/* Submissions Folder Icon */}
-            <span className={styles.cardIcon} title="Submissions">
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-              </svg>
-            </span>
-          </div>
-        </div>
+        )}
       </div>
+
+      {addCourseDialog}
+      {editCourseDialog}
+      {setImageDialog}
     </main>
   )
 }

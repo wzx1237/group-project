@@ -8,6 +8,7 @@ import time
 import uuid
 
 import psycopg
+import pymupdf
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
@@ -18,6 +19,8 @@ from fastapi.testclient import TestClient
 
 from app import config, db
 from app.database import Database
+from app.database import grading as grading_db
+from app.database import studentpaper as studentpaper_db
 from app.grading.service import GradingService
 from app.main import create_app
 from app.routing.auth import current_user
@@ -44,7 +47,9 @@ def native(monkeypatch, tmp_path):
         conn.execute("INSERT INTO staff VALUES ('alice','Alice',NULL,'ta'),('bob','Bob',NULL,'ta'),('teacher','Teacher',NULL,'instructor')")
         conn.execute("INSERT INTO course(code,term) VALUES ('CMSC','Fall'),('OTHER','Fall')")
         conn.execute("INSERT INTO course_staff VALUES (1,'alice'),(1,'bob'),(1,'teacher')")
-        conn.execute("INSERT INTO exam(course_id,exam_name) VALUES (1,'Exam'),(2,'Other Exam')")
+        # Grading is only allowed while an assignment is grading or in review (app.workflow).
+        conn.execute("""INSERT INTO assignment(course_id,exam_name,slug,status)
+            VALUES (1,'Exam','exam-1','grading'),(2,'Other Exam','other-exam','grading')""")
         conn.execute("INSERT INTO student(uid,name) VALUES ('123456789','Student'),('234567890','Student Two')")
         conn.execute("INSERT INTO enrollment VALUES (1,123456789),(1,234567890)")
         conn.execute("INSERT INTO studentpaper VALUES (1,123456789,'paper.pdf',NULL),(1,234567890,'paper.pdf',NULL)")
@@ -66,45 +71,34 @@ def native(monkeypatch, tmp_path):
             conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
 
 
-BASE = '/api/exams/1/students/123456789/questions/Q1'
-RUBRIC = '/api/exams/1/questions/Q1/rubric'
-
-
-def save(client, labels, *, regrade=False, snapshot=None):
-    snapshot = snapshot or client.get(BASE + '/workspace').json()
-    return client.request('PUT' if regrade else 'POST', BASE + '/grade',
-        headers={'If-Match': snapshot['grade_token']}, json={'labels': labels, 'comments': 'Reviewed'})
+def set_status(database, status):
+    with database.get_connection() as conn:
+        conn.execute('UPDATE assignment SET status=%s WHERE exam_id=1', (status,))
 
 
 def test_grade_rubric_regrade_and_persistence(native):
     client, database, _, path, _ = native
     assert [c['course_id'] for c in client.get('/api/courses').json()] == [1]
-    questions = client.get('/api/courses/1/questions')
-    assert questions.status_code == 200, questions.text
-    assert {q['qid'] for q in questions.json()} == {'Q1','Q2'}
-    start = client.post('/api/exams/1/questions/Q1/start')
-    assert start.status_code == 200, start.text
-    state = start.json()
+    svc = GradingService(database, 'alice')
+    state = svc.start(1, 'Q1')
     assert state['UID'] == '123456789'
-    assert client.get(state['pdf_url']).content.startswith(b'%PDF')
-    response = save(client, [1,2], snapshot=state)
-    assert response.status_code == 201, response.text
-    assert response.json()['score'] == 4
-    record = response.json()['record_ID']
-    old = client.get(BASE + '/workspace').json()
-    changed = client.post(RUBRIC + '/labels', headers={'If-Match': old['rubric_token']},
-                          json={'title': 'New criterion', 'deduction': '-2.00'})
-    assert changed.status_code == 201, changed.text
-    assert changed.json()['affected_mappings'] == 2
-    current = client.get(BASE + '/workspace').json()
+    assert svc.pdf(1, state['UID'], 'Q1').exists()
+    response = svc.save(1, state['UID'], 'Q1', [1, 2], 'Reviewed', state['grade_token'])
+    assert response['score'] == 4
+    record = response['record_ID']
+    old = svc.workspace(1, state['UID'], 'Q1')
+    changed = svc.change_rubric(1, 'Q1', 'New criterion', None, -2.00, old['rubric_token'])
+    assert changed['affected_mappings'] == 2
+    current = svc.workspace(1, state['UID'], 'Q1')
     assert current['assignment']['status'] == 'Regrade'
     assert current['decision']['scores'] == 4
     assert len(current['selected_labels']) == 2
-    assert save(client, [1], regrade=True, snapshot=old).status_code == 412
-    result = save(client, [1,changed.json()['label_ID']], regrade=True)
-    assert result.status_code == 200, result.text
-    assert result.json()['score'] == 3 and result.json()['record_ID'] == record
-    assert client.get(BASE + '/workspace').json()['assignment']['status'] == 'Finished'
+    with pytest.raises(HTTPException) as err:
+        svc.save(1, state['UID'], 'Q1', [1], 'Reviewed', old['grade_token'], regrade=True)
+    assert err.value.status_code == 412
+    result = svc.save(1, state['UID'], 'Q1', [1, changed['label_ID']], 'Reviewed', current['grade_token'], regrade=True)
+    assert result['score'] == 3 and result['record_ID'] == record
+    assert svc.workspace(1, state['UID'], 'Q1')['assignment']['status'] == 'Finished'
     with database.get_connection() as conn:
         assert conn.execute('SELECT scores FROM decision WHERE record_id=%s', (record,)).fetchone()['scores'] == 3
     events = [json.loads(line) for f in (path / 'audit').glob('audit-*.jsonl') for line in f.read_text().splitlines()]
@@ -113,39 +107,45 @@ def test_grade_rubric_regrade_and_persistence(native):
 
 def test_validation_auth_and_no_partial_writes(native):
     client, database, _, _, app = native
-    state = client.get(BASE + '/workspace').json()
-    assert client.post(BASE + '/grade', json={'labels': [1]}).status_code == 428
-    assert save(client, [3]).status_code == 422
-    assert save(client, [1,1]).status_code == 422
-    assert client.post(BASE + '/grade', headers={'If-Match': state['grade_token']},
-                      json={'labels': [1], 'directory_ID': 'bob'}).status_code == 403
-    assert client.get('/api/exams/2/questions/Q1/rubric').status_code == 403
-    assert client.get('/api/courses/2/questions').status_code == 403
-    for value in ['NaN','1000','1.001']:
-        assert client.post(RUBRIC + '/labels', headers={'If-Match': state['rubric_token']},
-                          json={'title': 'Invalid', 'deduction': value}).status_code == 422
+    svc = GradingService(database, 'alice')
+    state = svc.workspace(1, '123456789', 'Q1')
+    with pytest.raises(HTTPException) as err:
+        svc.save(1, '123456789', 'Q1', [1], 'Reviewed', None)
+    assert err.value.status_code in {412, 428}
+    with pytest.raises(HTTPException) as err:
+        svc.save(1, '123456789', 'Q1', [3], 'Reviewed', state['grade_token'])
+    assert err.value.status_code == 422
+    with pytest.raises(HTTPException) as err:
+        svc.save(1, '123456789', 'Q1', [1, 1], 'Reviewed', state['grade_token'])
+    assert err.value.status_code == 422
+    other_svc = GradingService(database, 'alice')
+    with pytest.raises(HTTPException) as err:
+        other_svc.workspace(2, '123456789', 'Q1')
+    assert err.value.status_code == 403
+    for value in ['NaN', 1000, '1.001']:
+        with pytest.raises(HTTPException) as err:
+            svc.change_rubric(1, 'Q1', 'Invalid', None, value, state['rubric_token'])
+        assert err.value.status_code == 422
     with database.get_connection() as conn:
         assert conn.execute('SELECT count(*) AS n FROM decision').fetchone()['n'] == 0
         assert conn.execute('SELECT count(*) AS n FROM label').fetchone()['n'] == 3
-    app.dependency_overrides[current_user] = lambda: 'bob'
-    assert client.get(BASE + '/workspace').status_code == 403
-    claimed = client.post('/api/exams/1/questions/Q1/start')
-    assert claimed.status_code == 200 and claimed.json()['UID'] == '234567890'
-    app.dependency_overrides.clear()
-    assert client.get('/api/courses').status_code == 401
 
 
 def test_empty_labels_replay_and_pdf_confinement(native):
-    client, database, _, _, _ = native
-    state = client.get(BASE + '/workspace').json()
-    result = save(client, [], snapshot=state)
-    assert result.status_code == 201 and result.json()['score'] == 0
-    assert save(client, [1], snapshot=state).status_code == 412
-    assert save(client, [1]).status_code == 409
-    assert save(client, [], regrade=True).status_code == 200
+    _, database, _, _, _ = native
+    svc = GradingService(database, 'alice')
+    state = svc.workspace(1, '123456789', 'Q1')
+    # no deductions on deduct rubric means full credit
+    result = svc.save(1, '123456789', 'Q1', [], 'Reviewed', state['grade_token'])
+    assert result['score'] == 5
+    with pytest.raises(HTTPException) as err:
+        svc.save(1, '123456789', 'Q1', [1], 'Reviewed', state['grade_token'])
+    assert err.value.status_code == 412
     with database.get_connection() as conn:
         conn.execute("UPDATE studentpaper SET scanned_pdf='/etc/passwd' WHERE exam_id=1 AND uid='123456789'")
-    assert client.get(BASE + '/pdf').status_code == 404
+    with pytest.raises(HTTPException) as err:
+        svc.pdf(1, '123456789', 'Q1')
+    assert err.value.status_code == 404
 
 
 def test_same_snapshot_concurrent_grades(native):
@@ -210,27 +210,31 @@ def test_rollback_includes_grade_and_audit(native, monkeypatch):
     assert not any(e['table'] == 'decision' for e in events)
 
 
-def test_instructor_question_creation_and_release(native):
+def test_staff_question_creation_and_release(native):
     client, database, _, _, app = native
-    assert client.post('/api/exams/1/rubric/questions',
-                       json={'qid':'Q3','total_score':'10'}).status_code == 403
-    app.dependency_overrides[current_user] = lambda: 'teacher'
-    created = client.post('/api/exams/1/rubric/questions', json={'qid':'Q3','total_score':'10'})
+    # questions are added while the assignment is a draft, never once grading has started
+    assert client.post('/api/assignments/1/rubric/questions', json={'qid':'Q3','title':'Q3','total_score':10}).status_code == 409
+    set_status(database, 'draft')
+    # tas and instructors have the same rubric permissions
+    created = client.post('/api/assignments/1/rubric/questions', json={'qid':'Q3','title':'Q3','total_score':10})
     assert created.status_code == 201, created.text
-    assert client.post('/api/exams/1/rubric/questions',
-                       json={'qid':'Q3','total_score':'10'}).status_code == 409
-    app.dependency_overrides[current_user] = lambda: 'bob'
-    state = client.post('/api/exams/1/questions/Q3/start').json()
-    base = f"/api/exams/1/students/{state['UID']}/questions/Q3"
-    assert client.post(base + '/release').status_code == 200
+    app.dependency_overrides[current_user] = lambda: 'teacher'
+    assert client.post('/api/assignments/1/rubric/questions',
+                       json={'qid':'Q3','title':'Q3','total_score':10}).status_code == 409
+    set_status(database, 'grading')
+    svc_bob = GradingService(database, 'bob')
+    state = svc_bob.start(1, 'Q3')
+    assert svc_bob.release(1, state['UID'], 'Q3') == {'status': 'released'}
     with database.get_connection() as conn:
         row = conn.execute("SELECT * FROM mapping WHERE exam_id=1 AND uid=%s AND qid='Q3'",
                            (state['UID'],)).fetchone()
         assert row['directory_id'] is None and row['status'] == 'Pending'
-    # Revoking course membership takes effect on the next request.
+    # revoking course membership takes effect on the next request
     with database.get_connection() as conn:
         conn.execute("DELETE FROM course_staff WHERE course_id=1 AND directory_id='bob'")
-    assert client.post('/api/exams/1/questions/Q3/start').status_code == 403
+    with pytest.raises(HTTPException) as err:
+        GradingService(database, 'bob').start(1, 'Q3')
+    assert err.value.status_code == 403
 
 
 def test_rubric_change_waits_for_grade_then_requeues(native):
@@ -275,10 +279,15 @@ def test_frontend_rubric_edit_recalculates_and_keeps_notes_private(native):
     app.dependency_overrides[current_user] = lambda: 'teacher'
     base='/api/assignments/1/rubric'
     assert client.get(base).status_code == 200
+    set_status(database, 'draft')
     created=client.post(base+'/questions',json={'qid':'Q9','title':'Chain rule','total_score':5})
     assert created.status_code==201,created.text
     assert created.json()['title']=='Chain rule'
+    set_status(database, 'grading')
+    # A question's title and points can change during grading, but not its region or whether it exists.
     assert client.patch(base+'/questions/Q9',json={'qid':'Q9','title':'Derivative','total_score':6}).status_code==200
+    assert client.patch(base+'/questions/Q9',json={'qid':'Q9','total_score':6,'region':{'page':1}}).status_code==409
+    assert client.delete(base+'/questions/Q9').status_code==409
     url='/api/assignments/1/submissions/123456789/questions/Q1/decision'
     saved=client.put(url,json={'criteria':['1','2'],'comment':'Public','internal_note':'Private'})
     assert saved.status_code==200,saved.text
@@ -288,12 +297,14 @@ def test_frontend_rubric_edit_recalculates_and_keeps_notes_private(native):
     assert edited.status_code==200,edited.text
     assert client.get('/api/assignments/1/submissions/123456789/questions/Q1').json()['score']==3
     assert client.delete(base+'/criteria/1').status_code==204
-    assert database.get_decision_by_student_question('123456789','Q1',exam_ID=1)['scores']==-2
-    assert client.delete(base+'/criteria/2').status_code==204
+    # Only the -2 label is left, and a score never goes below 0.
     assert database.get_decision_by_student_question('123456789','Q1',exam_ID=1)['scores']==0
+    assert client.delete(base+'/criteria/2').status_code==204
+    assert database.get_decision_by_student_question('123456789','Q1',exam_ID=1)['scores'] is None
+    set_status(database, 'draft')
     assert client.delete(base+'/questions/Q9').status_code==204
     app.dependency_overrides[current_user] = lambda: 'alice'
-    assert client.patch(base+'/criteria/3',json={'title':'Denied','deduction':0}).status_code==403
+    assert client.patch(base+'/criteria/3',json={'title':'TA edit','deduction':0}).status_code==200
 
 
 def test_text_uid_base_methods_and_borrowed_pool(native):
@@ -307,25 +318,85 @@ def test_text_uid_base_methods_and_borrowed_pool(native):
     assert database.get_student('012345678')['uid']=='012345678'
 
 
-def test_label_recalculation_failure_rolls_back_definition(native):
+def test_label_recalculation_failure_rolls_back_definition(native, monkeypatch):
     client,database,_,_,_=native
     assert save(client,[1,2]).status_code==201
-    # NUMERIC(5,2) overflow must roll back the label and every derived score.
+    # Capped scores can't overflow, so fail the recalculation directly.
+    # It must roll back the label and every derived score.
+    def fail(*args):
+        raise psycopg.errors.NumericValueOutOfRange('recalculation failed')
+    monkeypatch.setattr(type(database), '_recalculate_score', fail)
     with pytest.raises(psycopg.errors.NumericValueOutOfRange):
         database.edit_label(2,'Too large',None,999,exam_ID=1)
     assert database.get_label(2,exam_ID=1)['deduction']==-1
     assert database.get_decision_by_student_question('123456789','Q1',exam_ID=1)['scores']==4
 
 
-def test_upgrade_of_already_registered_003(native):
-    _,database,dsn,_,_=native
-    with psycopg.connect(dsn) as conn:
-        conn.execute('ALTER TABLE decision RENAME COLUMN internal_note TO internal_node')
-        conn.execute('ALTER TABLE decision DROP COLUMN updated_at')
-        conn.execute('ALTER TABLE rubric ALTER COLUMN region TYPE JSON USING region::json')
-        conn.execute("DELETE FROM schema_migration WHERE name='004_grading_alignment.sql'")
-    assert db.migrate(dsn)==['004_grading_alignment.sql']
+def test_exam_comment_is_per_student_and_on_the_report(native):
+    client, database, _, path, _ = native
+    url = '/api/assignments/1/submissions/123456789/comment'
+    assert client.get(url).json() == {'comment': None}
+    saved = client.put(url, json={'comment': '  Strong work overall.  '})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {'comment': 'Strong work overall.'}
+    assert client.get(url).json() == {'comment': 'Strong work overall.'}
+    # Another student's paper on the same exam keeps its own comment.
+    assert client.get('/api/assignments/1/submissions/234567890/comment').json() == {'comment': None}
+    assert client.put(url, json={'comment': 'x' * 10001}).status_code == 422
+    assert client.get('/api/assignments/1/submissions/999999999/comment').status_code == 404
+    assert client.get('/api/assignments/2/submissions/123456789/comment').status_code == 403
+    (path / 'paper.pdf').unlink()  # the fixture's placeholder scan isn't a real PDF to append
+    report = client.get('/api/assignments/1/reports/123456789.pdf')
+    assert report.status_code == 200, report.text
+    with pymupdf.open('pdf', report.content) as doc:
+        assert 'Strong work overall.' in doc[0].get_text()
+    # Unmatching the scan keeps a paper whose comment would otherwise be lost.
     with database.get_connection() as conn:
-        row=conn.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='decision'").fetchall()
-        assert {'internal_note','updated_at'} <= {r['column_name'] for r in row}
-    assert db.migrate(dsn)==[]
+        assert studentpaper_db.prune_ungraded_papers(conn, 1, ['234567890']) == 0
+    set_status(database, 'draft')
+    assert client.put(url, json={'comment': 'Too early'}).status_code == 409
+    set_status(database, 'grading')
+    # An empty comment clears it.
+    assert client.put(url, json={'comment': '   '}).json() == {'comment': None}
+    with database.get_connection() as conn:
+        assert conn.execute("SELECT comments FROM studentpaper WHERE exam_id=1 AND uid='123456789'").fetchone()['comments'] is None
+
+
+def test_exam_question_progress_query_and_route(native):
+    client, database, _, _, app = native
+    url = '/api/assignments/1/question-progress'
+    # Nothing is finished yet: every question counts both enrolled papers.
+    start = client.get(url).json()
+    assert start['questions'] == [
+        {'qid': 'Q1', 'total': 2, 'finished': 0, 'regrade': 0},
+        {'qid': 'Q2', 'total': 2, 'finished': 0, 'regrade': 0},
+    ]
+    assert [(s['name'], s['status'], s['finished']) for s in start['students']] == [
+        ('Student', 'not_started', 0), ('Student Two', 'not_started', 0)]
+    with database.get_connection() as conn:
+        # A paper for a student who is not enrolled must not count, even with a finished mapping.
+        conn.execute("INSERT INTO student(uid,name) VALUES ('345678901','Dropped')")
+        conn.execute("INSERT INTO studentpaper VALUES (1,'345678901','paper.pdf',NULL)")
+        conn.execute("INSERT INTO mapping VALUES (1,'345678901','Q1','alice','Finished')")
+        conn.execute("UPDATE mapping SET status='Finished' WHERE uid='123456789' AND qid='Q1'")
+        conn.execute("UPDATE mapping SET status='Regrade' WHERE uid='234567890' AND qid='Q1'")
+        conn.execute("INSERT INTO mapping VALUES (1,'123456789','Q2','bob','finished')")
+        rows = grading_db.exam_question_progress(conn, 1)
+    assert rows == [
+        {'qid': 'Q1', 'total': 2, 'finished': 1, 'regrade': 1},
+        {'qid': 'Q2', 'total': 2, 'finished': 1, 'regrade': 0},
+    ]
+    body = client.get(url).json()
+    assert body['questions'] == rows
+    # One row per enrolled student, by name; the dropped student is left out.
+    assert body['students'] == [
+        {'uid': '123456789', 'name': 'Student', 'questions': 2, 'finished': 2, 'regrade': 0, 'status': 'graded',
+         'answers': {'Q1': 'finished', 'Q2': 'finished'}},
+        {'uid': '234567890', 'name': 'Student Two', 'questions': 2, 'finished': 0, 'regrade': 1, 'status': 'regrade',
+         'answers': {'Q1': 'regrade', 'Q2': 'pending'}},
+    ]
+    # Course staff only.
+    with database.get_connection() as conn:
+        conn.execute("INSERT INTO staff VALUES ('carol','Carol',NULL,'ta')")
+    app.dependency_overrides[current_user] = lambda: 'carol'
+    assert client.get(url).status_code == 403

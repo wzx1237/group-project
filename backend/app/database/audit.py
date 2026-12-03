@@ -84,14 +84,15 @@ class Audit:
       WHERE NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
         AND t.tgrelid = ANY (ARRAY[
           'staff'::regclass, 'course'::regclass, 'course_staff'::regclass,
-          'student'::regclass, 'enrollment'::regclass, 'Exam'::regclass,
+          'student'::regclass, 'enrollment'::regclass, 'assignment'::regclass,
           'StudentPaper'::regclass, 'Rubric'::regclass, 'Label'::regclass,
           'Mapping'::regclass, 'Decision'::regclass, 'Rubric_Label'::regclass,
-          'Decision_Label'::regclass
+          'Decision_Label'::regclass, 'assignment_student'::regclass,
+          'regrade_queue'::regclass, 'regrade_item'::regclass
         ])
       """).fetchone()
     if (not row['has_outbox'] or row['replication_role'] != 'origin'
-        or row['row_triggers'] != 13 or row['truncate_triggers'] != 13):
+        or row['row_triggers'] != 16 or row['truncate_triggers'] != 16):
       raise RuntimeError('Audit schema is missing or disabled; run the supplied schema/migration first')
 
   @contextmanager
