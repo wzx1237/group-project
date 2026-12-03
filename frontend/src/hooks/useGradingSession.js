@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { getAssignmentRoster } from '@/exam-distribution/lib/api'
 import { filterQuery, isFiltered, matches, readFilter } from '@/lib/gradingFilter'
 import { firstUngradedIndex } from '@/lib/pickStudent'
+import { appliedCriteria, gradableQuestions } from '@/lib/rubric'
 import * as decisionService from '@/services/gradingDecisionService'
 
 // How often to look at other graders' locks, and to renew this grader's. A lock lapses 90 s after its last renewal,
@@ -16,26 +17,33 @@ const IDLE_MS = 5 * 60 * 1000
 // `questions` is the rubric's questions, or null while it loads; the filter needs them to read criteria.
 // `queues` is the open regrade queues, or null while they load, for the "waiting for regrade" filter.
 // `onSaved` runs after each save has reached the server (or failed and been reloaded).
-export function useGradingSession(examId, questions, onSaved, queues = []) {
+export function useGradingSession(examId, questions, onSaved, queues = [], studentBased = false) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
   const requestedUid = params.get('student')
-  const filterKey = new URLSearchParams(filterQuery(readFilter(params))).toString()
+  const filterKey = studentBased ? '' : new URLSearchParams(filterQuery(readFilter(params))).toString()
   const [roster, setRoster] = useState(null)
   // Every student's decisions, by student and question, so the filter can look at the whole exam.
   const [everyone, setEveryone] = useState(null)
   const [saved, setSaved] = useState({ uid: null, decisions: {}, comment: null })
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const submission = useRef(false)
+  const failures = useRef(0)
 
   useEffect(() => {
-    getAssignmentRoster(examId)
-      .then((result) => setRoster(result.students.filter((s) => s.submission)))
-      .catch((err) => setError(err.message))
-    decisionService
-      .fetchExamDecisions(examId)
-      .then(setEveryone)
-      .catch((err) => setError(err.message))
+    let active = true
+    // Direct links must initialize newly uploaded papers just as the question queue does.
+    decisionService.fetchGradingQueue(examId)
+      .then(() => Promise.all([getAssignmentRoster(examId), decisionService.fetchExamDecisions(examId)]))
+      .then(([result, decisions]) => {
+        if (!active) return
+        setRoster(result.students.filter((s) => s.submission))
+        setEveryone(decisions)
+      })
+      .catch((err) => { if (active) setError(err.message) })
+    return () => { active = false }
   }, [examId])
 
   // the filtered students are fixed when the filter changes, so grading a student doesn't drop them from the list
@@ -230,13 +238,16 @@ export function useGradingSession(examId, questions, onSaved, queues = []) {
     pending.current += 1
     queue.current = queue.current
       .then(send)
+      .then(() => true)
       .catch((err) => {
+        failures.current += 1
         setError(err.message)
-        return Promise.all([load(uid), refreshLocks(uid)])
+        return Promise.all([load(uid), refreshLocks(uid)]).then(() => false)
       })
-      .then(() => {
+      .then((ok) => {
         pending.current -= 1
         onSaved?.()
+        return ok
       })
     return queue.current
   }
@@ -266,6 +277,36 @@ export function useGradingSession(examId, questions, onSaved, queues = []) {
       .then(setQueueEntries)
       .catch(() => setQueueEntries(null))
   }, [examId, filterKey])
+  // Keep the existing autosave behavior, but make Submission wait for the whole save queue and
+  // explicitly persist the selected answer. A failed save must never look like a successful submission.
+  async function submit(qid) {
+    if (submission.current || !loaded || !uid) return false
+    submission.current = true
+    setSubmitting(true)
+    const failedBefore = failures.current
+    try {
+      await queue.current
+      if (showing.current !== uid || failures.current !== failedBefore) return false
+      const scope = studentBased ? gradableQuestions(questions ?? []) : questions?.filter((q) => q.qid === qid) ?? []
+      if (!scope.length || scope.some((q) => !appliedCriteria(q, latest.current.decisions[q.qid]).length)) {
+        if (studentBased) {
+          setError(scope.length ? 'Apply at least one criterion to every question before submitting the assignment.' : 'Add questions to the rubric before submitting the assignment.')
+          return false
+        }
+        setError('Select at least one criterion before submitting this answer.')
+        return false
+      }
+      // The API saves one question per transaction. Never return success after a partial failure;
+      // keep confirmed decisions and their versions so the grader can retry safely.
+      for (const question of scope) {
+        if (showing.current !== uid || (await save(question.qid, {})) !== true) return false
+      }
+      return true
+    } finally {
+      submission.current = false
+      setSubmitting(false)
+    }
+  }
 
   return {
     students,
@@ -284,6 +325,8 @@ export function useGradingSession(examId, questions, onSaved, queues = []) {
     toggleCriterion,
     saveNotes: save,
     saveExamComment,
+    submit,
+    submitting,
     // qid -> { holder, holder_name, mine } for answers someone is grading right now ('' is the overall comment).
     locks: locks.uid === uid ? locks.byQid : {},
     takeOver,

@@ -1,9 +1,8 @@
 'use client'
 
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { useParams, useRouter } from 'next/navigation'
-import { GradingFilterBar } from '@/components/grading/gradingFilterBar'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { LiveRubricSyncBanner } from '@/components/grading/liveRubricSyncBanner'
 import { RegradeQueueSelector } from '@/components/grading/regradeQueueSelector'
 import { RubricPanel } from '@/components/grading/rubricPanel'
@@ -17,8 +16,9 @@ import { useRegradeQueues } from '@/hooks/useRegradeQueues'
 import { useQuestionProgress } from '@/hooks/useQuestionProgress'
 import { useRubric } from '@/hooks/useRubric'
 import { useHotkeys } from '@/lib/hotkeys'
-import { filteredQuestions } from '@/lib/gradingFilter'
-import { gradableQuestions, gradingProgress, rubricPoints } from '@/lib/rubric'
+import { gradingProgress, questionLabel, rubricPoints } from '@/lib/rubric'
+import { gradingQuestions, isStudentBased } from '@/lib/gradingQueue'
+import { examGradePath, questionStudentsPath } from '@/lib/routes'
 import * as regradeService from '@/services/regradeService'
 import { reportUrl } from '@/services/reportExportService'
 import styles from './gradingWorkspace.module.css'
@@ -31,28 +31,42 @@ const PdfCanvasViewer = dynamic(() => import('@/components/grading/pdfCanvasView
 function GradingWorkspace() {
   const { courseId, examId } = useParams()
   const router = useRouter()
-  const { course, assignments } = useCourse()
+  const { course, assignments, refresh } = useCourse()
+  const params = useSearchParams()
+  const selectedQid = params.get('q')
+  const requestedUid = params.get('student')
   const assignment = assignments.find((a) => a.id === examId)
+  const wholeAssignment = isStudentBased(assignment?.kind)
+  const queueHref = examGradePath(String(courseId), examId, assignment?.kind)
   const { rubric, error: rubricError, actions, syncNotice, dismissNotice } = useRubric(examId)
   const { queues, loaded: queuesLoaded, error: queueError } = useRegradeQueues(examId)
   // Counts reload after every grade save and whenever the regrade queues change.
   const { progress: questionProgress, refresh: refreshProgress } = useQuestionProgress(examId, queues)
-  const session = useGradingSession(examId, rubric?.questions ?? null, refreshProgress, queuesLoaded ? queues : null)
+  const session = useGradingSession(examId, rubric?.questions ?? null, refreshProgress, queuesLoaded ? queues : null, wholeAssignment)
   const [showRegions, setShowRegions] = useState(true)
   const [showShortcuts, setShowShortcuts] = useState(false)
   // The question the keyboard is on (J / K); the number keys apply its criteria.
   const [activeQid, setActiveQid] = useState(null)
-  const { students, student, index } = session
+  const active = useRef(true)
+  const { students, student } = session
 
-  const gradable = gradableQuestions(rubric?.questions ?? [])
-  const activeIndex = gradable.findIndex((q) => q.qid === activeQid)
-  const filterStart = session.filter.q ? filteredQuestions(rubric?.questions ?? [], session.filter.q)[0]?.qid : null
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
+
+  useEffect(() => {
+    if ((!wholeAssignment && !selectedQid) || !requestedUid) {
+      router.replace(`${queueHref}${requestedUid ? `?${new URLSearchParams({ student: requestedUid })}` : ''}`)
+    }
+  }, [selectedQid, requestedUid, queueHref, wholeAssignment, router])
+
+  const gradable = gradingQuestions(rubric?.questions ?? []).filter((q) => wholeAssignment || q.qid === selectedQid)
+  const activeIndex = Math.max(0, gradable.findIndex((q) => q.qid === activeQid))
 
   function stepQuestion(step) {
     if (!gradable.length) return
-    // The first press starts at the filtered question, or at the first or last question.
-    const from = activeIndex >= 0 ? activeIndex : gradable.findIndex((q) => q.qid === filterStart)
-    const next = from < 0 ? (step > 0 ? 0 : gradable.length - 1) : Math.min(Math.max(from + step, 0), gradable.length - 1)
+    const next = Math.min(Math.max(activeIndex + step, 0), gradable.length - 1)
     setActiveQid(gradable[next].qid)
   }
 
@@ -60,20 +74,18 @@ function GradingWorkspace() {
     const question = gradable[activeIndex]
     const criterion = question?.criteria[n - 1]
     const lock = session.locks?.[question?.qid]
-    if (!student || !session.loaded || !criterion || (lock && !lock.mine)) return
+    if (!student || !session.loaded || session.submitting || !criterion || (lock && !lock.mine)) return
     session.toggleCriterion(question.qid, criterion.label_id)
   }
 
   const digits = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [String(i + 1), () => applyCriterion(i + 1)]))
   useHotkeys({
-    j: () => stepQuestion(1),
-    k: () => stepQuestion(-1),
-    ArrowDown: () => stepQuestion(1),
-    ArrowUp: () => stepQuestion(-1),
-    n: () => students && index < students.length - 1 && session.goTo(index + 1),
-    p: () => index > 0 && session.goTo(index - 1),
-    ArrowRight: () => students && index < students.length - 1 && session.goTo(index + 1),
-    ArrowLeft: () => index > 0 && session.goTo(index - 1),
+    ...(wholeAssignment && {
+      j: () => stepQuestion(1),
+      k: () => stepQuestion(-1),
+      ArrowDown: () => stepQuestion(1),
+      ArrowUp: () => stepQuestion(-1),
+    }),
     '?': () => setShowShortcuts((s) => !s),
     ...(showShortcuts && { Escape: () => setShowShortcuts(false) }),
     ...digits,
@@ -82,6 +94,25 @@ function GradingWorkspace() {
   if (!assignment) return <p className="status error">Exam not found.</p>
 
   const questions = rubric?.questions ?? []
+  const selectedQuestion = gradingQuestions(questions).find((q) => q.qid === selectedQid)
+  const backPath = !wholeAssignment && selectedQuestion ? questionStudentsPath(String(courseId), examId, selectedQid) : queueHref
+  const backQuery = params.get('section') ? { section: params.get('section') } : {}
+  const backHref = `${backPath}${params.get('section') ? `?${new URLSearchParams(backQuery)}` : ''}`
+  const selectedQueues = wholeAssignment ? queues : queues.filter((q) => q.qid === selectedQid)
+  const gradingScope = wholeAssignment ? gradingQuestions(questions) : selectedQuestion ? [selectedQuestion] : []
+  const canSubmit = ['grading', 'in_review'].includes(assignment.status)
+
+  async function submit() {
+    if (!canSubmit || (!wholeAssignment && !selectedQuestion) || student?.uid !== requestedUid) return
+    if (await session.submit(selectedQid) && active.current) {
+      refresh?.()
+      router.push(`${backPath}?${new URLSearchParams({ ...backQuery, submitted: student.uid })}`)
+    }
+  }
+
+  if ((!wholeAssignment && !selectedQid) || !requestedUid) return <p className={styles.empty}>Opening question queue…</p>
+  if (rubric && !wholeAssignment && !selectedQuestion) return <main className={styles.summary}><h1 className={styles.title}>Choose a question to grade</h1><p className={styles.meta}>Select a question or subquestion from the grading queue.</p><a href={queueHref}>Back to questions</a></main>
+  if (students && student?.uid !== requestedUid) return <main className={styles.summary}><h1 className={styles.title}>Student response not found</h1><a href={backHref}>Back to students</a></main>
   const upload = student && assignment.uploads?.find((u) => u.id === student.submission.upload_id)
   const scan = upload?.submissions?.find((s) => s.id === student.submission.submission_id)
   const error = rubricError || session.error || queueError
@@ -102,12 +133,14 @@ function GradingWorkspace() {
         <WorkspaceHeader
           student={student}
           uploadedAt={upload?.uploaded_at}
-          progress={gradingProgress(questions, session.decisions)}
-          totalPoints={rubricPoints(questions)}
-          position={{ index, count: students.length }}
-          onPrevious={() => session.goTo(index - 1)}
-          onNext={() => session.goTo(index + 1)}
-          regradeCount={queues.filter((q) => q.pending_student_uids.includes(student.uid)).length}
+          progress={gradingProgress(gradingScope, session.decisions)}
+          totalPoints={wholeAssignment ? rubricPoints(questions) : selectedQuestion?.total_score ?? 0}
+          questionLabel={wholeAssignment ? assignment.title : selectedQuestion && questionLabel(questions, selectedQid)}
+          backHref={backHref}
+          onSubmit={submit}
+          submitting={session.submitting}
+          submitDisabled={!session.loaded || !canSubmit || gradingScope.some((q) => session.locks[q.qid] && !session.locks[q.qid].mine)}
+          regradeCount={selectedQueues.filter((q) => q.pending_student_uids.includes(student.uid)).length}
           reportDownloadUrl={student?.uid ? reportUrl(examId, student.uid, true) : null}
         />
       ) : (
@@ -120,20 +153,14 @@ function GradingWorkspace() {
         </header>
       )}
 
-      {rubric && (
-        <GradingFilterBar
-          courseId={courseId}
-          questions={questions}
-          queues={queues}
-          sections={session.sections}
-          filter={session.filter}
-          onChange={session.setFilter}
-          count={students?.length}
-          total={session.total}
-        />
+      {wholeAssignment && <p className={styles.scope}>{assignment.title} · All question rubrics · {rubricPoints(questions)} total points</p>}
+      {selectedQuestion && !wholeAssignment && (
+        <p className={styles.scope}>
+          {questionLabel(questions, selectedQid)}{selectedQuestion.title ? ` · ${selectedQuestion.title}` : ''}
+          {' · '}{selectedQuestion.region ? `Answer region on page ${selectedQuestion.region.page}` : 'No answer region is set for this question; showing the full exam.'}
+        </p>
       )}
-
-      <RegradeQueueSelector queues={queues} questions={questions} href={reviewHref} />
+      <RegradeQueueSelector queues={selectedQueues} questions={questions} href={reviewHref} />
 
       {error && (
         <p className={styles.error} role="alert">
@@ -148,7 +175,7 @@ function GradingWorkspace() {
               url={submissionUrl(examId, student.submission.upload_id, student.submission.submission_id)}
               filename={scan?.filename ?? `${student.name}'s exam`}
               questions={questions}
-              focusQid={activeQid ?? session.filter.q}
+              focusQid={wholeAssignment ? activeQid : selectedQid}
               showRegions={showRegions}
               onToggleRegions={() => setShowRegions((shown) => !shown)}
             />
@@ -167,12 +194,13 @@ function GradingWorkspace() {
             canModifyRubric={assignment.status !== 'closed'}
             onImported={(result) => {
               refreshProgress()
-              if (session.filter.q && result?.questions && !result.questions.some((q) => q.qid === session.filter.q)) {
-                session.setFilter({ ...session.filter, q: null, criterion: null })
+              if (!wholeAssignment && session.filter.q && result?.questions && !result.questions.some((q) => q.qid === session.filter.q)) {
+                router.replace(queueHref)
               }
             }}
-            focusQid={session.filter.q}
-            activeQid={student ? activeQid : null}
+            focusQid={wholeAssignment ? null : selectedQid}
+            scopeQid={wholeAssignment ? null : selectedQid}
+            activeQid={student ? gradable[activeIndex]?.qid : null}
             headerActions={
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 {syncNotice && (
@@ -181,7 +209,7 @@ function GradingWorkspace() {
                     onDismiss={dismissNotice}
                   />
                 )}
-                {student && <ShortcutsHelp open={showShortcuts} onToggle={() => setShowShortcuts((shown) => !shown)} />}
+                {student && <ShortcutsHelp multipleQuestions={wholeAssignment} open={showShortcuts} onToggle={() => setShowShortcuts((shown) => !shown)} />}
               </div>
             }
             questions={questions}
@@ -193,6 +221,7 @@ function GradingWorkspace() {
               student && {
                 studentUid: student.uid,
                 loaded: session.loaded,
+                submitting: session.submitting,
                 decisions: session.decisions,
                 examComment: session.examComment,
                 onToggleCriterion: session.toggleCriterion,

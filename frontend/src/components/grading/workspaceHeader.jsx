@@ -1,9 +1,8 @@
-import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { Avatar } from '@/components/ui/Avatar'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { formatPoints, plural } from '@/lib/rubric'
-import { icon } from './icon'
 import styles from './workspaceHeader.module.css'
 
 function formatUploaded(iso) {
@@ -60,17 +59,7 @@ function ScoreLine({ progress, totalPoints }) {
 }
 
 // `regradeCount` is how many open regrade queues hold one of this student's answers.
-export function WorkspaceHeader({
-  student,
-  uploadedAt,
-  progress,
-  totalPoints,
-  position,
-  onPrevious,
-  onNext,
-  regradeCount = 0,
-  reportDownloadUrl = null,
-}) {
+export function WorkspaceHeader({ student, uploadedAt, progress, totalPoints, backHref, onSubmit, submitting, submitDisabled, questionLabel, reportDownloadUrl = null, regradeCount = 0 }) {
   const { label, tone } = status(progress, regradeCount)
 
   return (
@@ -83,6 +72,7 @@ export function WorkspaceHeader({
           </h1>
           <p className={styles.meta}>
             Student ID {student.uid} · Section {student.section || 'Unassigned'}
+            {questionLabel && ` · ${questionLabel}`}
             {uploadedAt && ` · Uploaded ${formatUploaded(uploadedAt)}`}
           </p>
         </div>
@@ -105,16 +95,9 @@ export function WorkspaceHeader({
           <ScoreLine progress={progress} totalPoints={totalPoints} />
         </div>
         <nav className={styles.navigation} aria-label="Students">
-          <Button onClick={onPrevious} disabled={position.index === 0}>
-            <ChevronLeft {...icon} size={16} />
-            Previous
-          </Button>
-          <span className={styles.position}>
-            {position.index + 1} / {position.count}
-          </span>
-          <Button onClick={onNext} disabled={position.index === position.count - 1}>
-            <ChevronRight {...icon} size={16} />
-            Next student
+          <Button href={backHref}>Back to students</Button>
+          <Button variant="primary" onClick={onSubmit} disabled={submitting || submitDisabled}>
+            {submitting ? 'Submitting…' : 'Submission'}
           </Button>
         </nav>
       </div>

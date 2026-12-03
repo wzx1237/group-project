@@ -7,12 +7,10 @@ export const SHORTCUTS = [
   [['J'], 'Next question'],
   [['K'], 'Previous question'],
   [['1', '9'], 'Apply or remove the current question’s criterion'],
-  [['N'], 'Next student'],
-  [['P'], 'Previous student'],
 ]
 
 // The grading page's keyboard shortcuts, opened with its button.
-export function ShortcutsHelp({ open, onToggle }) {
+export function ShortcutsHelp({ open, onToggle, multipleQuestions = true }) {
   return (
     <div className={styles.wrap}>
       <Button size="sm" onClick={onToggle} aria-expanded={open} title="Keyboard shortcuts">
@@ -22,7 +20,7 @@ export function ShortcutsHelp({ open, onToggle }) {
       {open && (
         <div className={styles.panel} role="region" aria-label="Keyboard shortcuts">
           <dl className={styles.list}>
-            {SHORTCUTS.map(([keys, action]) => (
+            {SHORTCUTS.filter(([keys]) => multipleQuestions || !['J', 'K'].includes(keys[0])).map(([keys, action]) => (
               <div key={action} className={styles.row}>
                 <dt>
                   {keys.length === 2 ? (

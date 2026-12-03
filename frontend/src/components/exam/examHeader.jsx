@@ -9,6 +9,7 @@ import { formatDateTime } from '@/components/submissions/format'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { WorkflowMap } from './workflowMap'
+import { examGradePath } from '@/lib/routes'
 import { useCourse } from '@/context/CourseContext'
 import { changeStatus } from '@/exam-distribution/lib/api'
 import { ASSIGNMENT_STATUSES, ORDER, formatDue } from '@/exam-distribution/lib/status'
@@ -37,6 +38,7 @@ export function ExamHeader({ meta, onStatusChange, showGrading = true }) {
 
   const tabs = [
     ['upload', 'Upload'],
+    ['grading-queue', 'Grading'],
     ['progress', 'Progress'],
     ['analytics', 'Analytics'],
     ['reports', 'Reports'],
@@ -102,7 +104,7 @@ export function ExamHeader({ meta, onStatusChange, showGrading = true }) {
               </Button>
             )}
             {showGrading && (
-              <Button variant="primary" href={`${base}/grade`}>
+              <Button variant="primary" href={examGradePath(String(courseId), examId, exam.kind)}>
                 Open grading <ArrowRight size={14} strokeWidth={1.6} aria-hidden />
               </Button>
             )}
@@ -120,9 +122,9 @@ export function ExamHeader({ meta, onStatusChange, showGrading = true }) {
         {tabs.map(([path, label]) => (
           <Link
             key={path}
-            href={`${base}/${path}`}
+            href={path === 'grading-queue' ? examGradePath(String(courseId), examId, exam.kind) : `${base}/${path}`}
             className={styles.tab}
-            aria-current={pathname.endsWith(`/${path}`) ? 'page' : undefined}
+            aria-current={pathname.endsWith(`/${path}`) || (path === 'grading-queue' && pathname.includes('/grading-queue/')) ? 'page' : undefined}
           >
             {label}
           </Link>
